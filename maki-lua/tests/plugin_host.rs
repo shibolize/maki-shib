@@ -6541,24 +6541,21 @@ fn local_function_referenced_after_its_declaration_resolves_correctly() {
     assert!(matches!(action, maki_lua::UiAction::Flash(msg) if msg == "helper-ran"));
 }
 
-/// read tool requires offset and limit; missing fields should fail schema validation.
+/// read tool requires limit; offset is optional and defaults to the first line.
 mod read_tool_required_params {
     use super::*;
 
-    const MISSING_OFFSET_ERR: &str = "invalid parameter 'offset': required";
     const MISSING_LIMIT_ERR: &str = "invalid parameter 'limit': required";
     const MAX_OUTPUT_LINES: i32 = 2000;
 
     #[test]
-    fn missing_offset_fails_parse() {
+    fn missing_offset_parses() {
         let (reg, _host) = builtins_host();
         let entry = reg.get("read").expect("read registered");
-        let err = entry
+        entry
             .tool
             .parse(&serde_json::json!({ "path": "/tmp/foo.txt", "limit": 10 }))
-            .err()
-            .expect("missing offset should fail");
-        assert!(err.to_string().contains(MISSING_OFFSET_ERR), "got: {err}");
+            .expect("offset should default to 1");
     }
 
     #[test]
