@@ -7,7 +7,7 @@ local truncate_bytes = helpers.truncate_bytes
 local split_lines = helpers.split_lines
 
 local DESCRIPTION =
-  [[Read a file range with 1-based line numbers: path, offset (first line), and limit (line count; 0 reads to EOF, capped at 2000 lines by default). Absolute, relative, and ~/ paths are accepted; draft:<path> reads a draft you fenced earlier. Follow truncation hints to continue.]]
+  [[Read a file range with 1-based line numbers: path, offset (first line, default 1), and limit (line count; 0 reads to EOF, capped at 2000 lines by default). Absolute, relative, and ~/ paths are accepted; draft:<path> reads a draft you fenced earlier. Follow truncation hints to continue.]]
 
 local DEFAULT_MAX_OUTPUT_LINES = 2000
 
@@ -166,8 +166,7 @@ maki.api.register_tool({
       },
       offset = {
         type = "integer",
-        description = "Line number to start from (1-indexed). Use 1 for the first line.",
-        required = true,
+        description = "Line number to start from (1-indexed); defaults to 1.",
       },
       limit = {
         type = "integer",
@@ -218,7 +217,7 @@ maki.api.register_tool({
       return { llm_output = "error: path is required", is_error = true }
     end
     if ctx:is_draft_path(raw) then
-      return read_draft(raw, input.offset, input.limit, ctx)
+      return read_draft(raw, input.offset or 1, input.limit, ctx)
     end
     local path = maki.fs.abspath(raw)
     local meta = maki.fs.metadata(path)
@@ -228,6 +227,6 @@ maki.api.register_tool({
     if meta.is_dir then
       return { llm_output = "error: path is a directory, use the list tool instead", is_error = true }
     end
-    return read_file(path, input.offset, input.limit, ctx)
+    return read_file(path, input.offset or 1, input.limit, ctx)
   end,
 })
