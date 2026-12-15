@@ -2563,8 +2563,6 @@ mod tests {
     use super::Effort;
     use super::StoredThinking;
     use super::ThinkingParseError;
-    #[cfg(unix)]
-    use super::{BY_PATH_DIR, canonical_key, link_stamp};
     use super::{
         ARCHIVE_DIR, ARCHIVE_KEEP, ARCHIVE_MAX_BYTES, CWD_INDEX_FILE, DEFAULT_TITLE, LOG_BLOATED,
         MAX_APPENDS, MAX_TITLE_LEN, MSG_PREFIX, SESSION_VERSION, SESSIONS_DIR, StoredSubagent,
@@ -2572,6 +2570,8 @@ mod tests {
         load_cwd_index, lock_path, locks_dir, next_epoch, set_cwd_alias, set_cwd_theme,
         set_cwd_thinking, update_cwd_index, write_full_session,
     };
+    #[cfg(unix)]
+    use super::{BY_PATH_DIR, canonical_key, link_stamp};
     use super::{
         HistorySnapshot, SCAN_CACHE_FILE, Session, SessionClaim, SessionError, SessionLog,
         SessionMeta, StorageError, TitleSource,
