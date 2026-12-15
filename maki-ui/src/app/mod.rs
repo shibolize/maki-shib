@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::OpenSession;
-use crate::agent::keepwarm::WARM_MAX_PINGS;
 use crate::app::tasks::TaskOutcome;
 use crate::chat::Chat;
 use crate::chat::{CANCELLED_TEXT, ChatEventResult, DONE_TEXT, ERROR_TEXT};
@@ -2325,20 +2324,26 @@ impl App {
     }
 
     fn handle_agent_event(&mut self, envelope: Envelope) -> Vec<Action> {
-        if let AgentEvent::CacheKeptWarm { cache_read, ping } = envelope.event {
+        if let AgentEvent::CacheKeptWarm {
+            cache_read,
+            ping,
+            budget,
+        } = envelope.event
+        {
             self.cache_warm = Some(CacheWarmPing {
                 at: Instant::now(),
                 cache_read,
                 ping,
+                budget,
             });
             if cache_read > 0 {
                 self.status_bar.flash_styled(
-                    format!("kv-cache-warm ping sent ({ping}/{WARM_MAX_PINGS})"),
+                    format!("kv-cache-warm ping sent ({ping}/{budget})"),
                     theme::current().tool_success,
                 );
             } else {
                 self.status_bar.flash_styled(
-                    format!("⚠ cache warm miss ({ping}/{WARM_MAX_PINGS})"),
+                    format!("⚠ cache warm miss ({ping}/{budget})"),
                     theme::current().status_retry_error,
                 );
             }

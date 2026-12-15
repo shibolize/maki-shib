@@ -49,6 +49,9 @@ pub const DEFAULT_SUPERVISOR_BATCH_TURNS: u32 = 6;
 pub const DEFAULT_SUPERVISOR_BATCH_TOKENS: u32 = 8_000;
 pub const DEFAULT_SUPERVISOR_MAX_NOTES: u32 = 3;
 pub const DEFAULT_SUPERVISOR_EXIT_WAIT_SECS: u64 = 30;
+/// Under the five-minute TTL of the providers that document one, with room
+/// for a slow response; each ping re-reads the whole conversation.
+pub const DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 180;
 /// Supervisor policy parts: what the supervisor reads of a worker.
 pub const SUPERVISOR_POLICY_TRANSCRIPT: &str = "transcript";
 pub const SUPERVISOR_POLICY_ACTIONS: &str = "actions";
@@ -90,6 +93,7 @@ pub const MIN_TASK_MAX_CONCURRENT: usize = 1;
 pub const MIN_MAX_OUTPUT_TOKENS: u32 = 1;
 pub const MIN_MAX_TURN_OUTPUT: u32 = 1_024;
 pub const MIN_SUPERVISOR_BATCH_TURNS: u32 = 1;
+pub const MIN_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 30;
 pub const MIN_SUPERVISOR_BATCH_TOKENS: u32 = 500;
 const MAX_COMPACTION_PERCENT: u8 = 99;
 const COMPACTION_BUFFER_EXPECTED: &str =
@@ -788,6 +792,7 @@ pub struct AgentFileConfig {
     pub post_compaction_instructions: Option<String>,
     pub stale_read_check: Option<bool>,
     pub keep_cache_warm: Option<bool>,
+    pub keep_cache_warm_interval_secs: Option<u64>,
     pub rtk: Option<bool>,
     pub rstring: Option<bool>,
     pub supervisor: Option<bool>,
@@ -816,6 +821,7 @@ impl AgentFileConfig {
             post_compaction_instructions,
             stale_read_check,
             keep_cache_warm,
+            keep_cache_warm_interval_secs,
             rtk,
             rstring,
             supervisor,
@@ -1534,9 +1540,12 @@ pub struct AgentConfig {
 
     #[config(
         default = true,
-        desc = "While a session is idle, replay the conversation in a tiny side request every 30 seconds so the provider's prompt cache outlives its TTL"
+        desc = "While a session is idle, replay the conversation in a side request every `keep_cache_warm_interval_secs` so the provider's prompt cache outlives its TTL"
     )]
     pub keep_cache_warm: bool,
+
+    #[config(default = DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS, min = MIN_KEEP_CACHE_WARM_INTERVAL_SECS, desc = "Seconds between keep-warm pings. Each ping re-reads the whole conversation at the cached-input price, so a short interval can cost more than the re-read it prevents")]
+    pub keep_cache_warm_interval_secs: u64,
 
     #[config(
         default = true,
@@ -1632,6 +1641,9 @@ impl AgentConfig {
             post_compaction_instructions: file.post_compaction_instructions,
             stale_read_check: file.stale_read_check.unwrap_or(true),
             keep_cache_warm: file.keep_cache_warm.unwrap_or(true),
+            keep_cache_warm_interval_secs: file
+                .keep_cache_warm_interval_secs
+                .unwrap_or(DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS),
             supervisor: file.supervisor.unwrap_or(false),
             supervisor_model: file.supervisor_model,
             supervisor_batch_turns: file
@@ -3111,6 +3123,39 @@ mod tests {
             false,
         );
         assert!(!config.keep_cache_warm);
+    }
+
+    #[test]
+    fn keep_warm_interval_defaults_to_three_minutes_and_overrides() {
+        const FIELD: &str = "keep_cache_warm_interval_secs";
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert_eq!(
+            config.keep_cache_warm_interval_secs,
+            DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS
+        );
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                keep_cache_warm_interval_secs: Some(30),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(config.keep_cache_warm_interval_secs, 30);
+
+        let too_short = AgentConfig::from_file(
+            AgentFileConfig {
+                keep_cache_warm_interval_secs: Some(MIN_KEEP_CACHE_WARM_INTERVAL_SECS - 1),
+                ..Default::default()
+            },
+            false,
+        )
+        .validate()
+        .unwrap_err();
+        assert!(
+            matches!(too_short, ConfigError::BelowMinimum { field: FIELD, .. }),
+            "{too_short}"
+        );
     }
 
     #[test]

@@ -2,8 +2,6 @@ use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use maki_providers::format_tokens;
-
-use crate::agent::keepwarm::WARM_MAX_PINGS;
 use nucleo_matcher::pattern::{Atom, AtomKind, CaseMatching, Normalization};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use ratatui::Frame;
@@ -646,6 +644,8 @@ pub struct CacheWarmPing {
     pub cache_read: u32,
     /// 1-based ping count for the idle stretch; a completed run restarts it.
     pub ping: u32,
+    /// Pings allowed for the idle stretch.
+    pub budget: u32,
 }
 
 impl crate::components::Overlay for StatsModal {
@@ -741,10 +741,10 @@ fn summary_text(turns: &[TurnSnapshot], warm: Option<CacheWarmPing>) -> String {
                 "{} · ping {}/{}",
                 format_tokens(w.cache_read),
                 w.ping,
-                WARM_MAX_PINGS
+                w.budget
             )
         } else {
-            format!("miss · ping {}/{}", w.ping, WARM_MAX_PINGS)
+            format!("miss · ping {}/{}", w.ping, w.budget)
         };
         format!(" · cache warm {} ({read})", age_text(w.at.elapsed()))
     });
@@ -1077,6 +1077,8 @@ mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
     use test_case::test_case;
+
+    const PING_BUDGET: u32 = 4;
 
     fn key_event(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -1561,11 +1563,12 @@ mod tests {
             at: std::time::Instant::now(),
             cache_read: 98_000,
             ping: 3,
+            budget: PING_BUDGET,
         };
         let summary = summary_text(&[sample_turn(1)], Some(warm));
         assert!(
             summary.ends_with(&format!(
-                "· cache warm just now (98.0k · ping 3/{WARM_MAX_PINGS})"
+                "· cache warm just now (98.0k · ping 3/{PING_BUDGET})"
             )),
             "got: {summary:?}"
         );
@@ -1577,11 +1580,12 @@ mod tests {
             at: std::time::Instant::now(),
             cache_read: 0,
             ping: 1,
+            budget: PING_BUDGET,
         };
         let summary = summary_text(&[sample_turn(1)], Some(warm));
         assert!(
             summary.ends_with(&format!(
-                "· cache warm just now (miss · ping 1/{WARM_MAX_PINGS})"
+                "· cache warm just now (miss · ping 1/{PING_BUDGET})"
             )),
             "got: {summary:?}"
         );
