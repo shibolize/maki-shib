@@ -24,9 +24,10 @@ import json
 import statistics
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 STATE = Path.home() / ".maki"
 DEFAULT_STATE_SESSIONS = STATE / "sessions"
@@ -72,6 +73,16 @@ SHRINK_RATIO = 0.6
 # static prefix; see `static_prefix`.
 STATIC_FLOOR = 4_000
 COMPACTION_MARKER = "What did we do so far?"
+
+
+class Task(TypedDict):
+    """One user-submitted message and every request it triggered."""
+
+    session: str
+    model: str
+    recs: list[dict[str, Any]]
+    tools: Counter[str]
+    errors: int
 
 SOURCE_GROUPS = {
     "read": "file reads",
@@ -234,17 +245,21 @@ def classify(sessions: list[dict[str, Any]]) -> None:
             rec["waste_kind"] = kind
 
 
-def tasks(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def new_task(sess: dict[str, Any]) -> Task:
+    return Task(session=sess["id"], model=sess["model"], recs=[], tools=Counter(), errors=0)
+
+
+def tasks(sessions: list[dict[str, Any]]) -> list[Task]:
     """Group requests into tasks: a human turn and the rounds it triggered."""
-    out = []
+    out: list[Task] = []
     for sess in sessions:
-        current = None
+        current: Task | None = None
         for rec in sess["recs"]:
             if rec["human_turn"] and (current is None or current["recs"]):
-                current = {"session": sess["id"], "model": sess["model"], "recs": [], "tools": Counter(), "errors": 0}
+                current = new_task(sess)
                 out.append(current)
             if current is None:
-                current = {"session": sess["id"], "model": sess["model"], "recs": [], "tools": Counter(), "errors": 0}
+                current = new_task(sess)
                 out.append(current)
             current["recs"].append(rec)
             for call in rec["tool_calls"]:
@@ -257,7 +272,7 @@ def total(recs: list[dict[str, Any]], key: str) -> int:
     return sum(r[key] for r in recs)
 
 
-def quantiles(values: list[float]) -> str:
+def quantiles(values: Sequence[float]) -> str:
     if not values:
         return "-"
     values = sorted(values)
@@ -349,7 +364,7 @@ def section_tasks(sessions: list[dict[str, Any]], out: dict[str, Any]) -> None:
     all_tasks = tasks(sessions)
     costs = [sum(r["cost"] for r in t["recs"]) for t in all_tasks]
     rounds = [len(t["recs"]) for t in all_tasks]
-    print("cost/task", quantiles(costs), f" mean ${statistics.mean(costs):.3f}" if costs else "")
+    print("cost/task", quantiles(costs), f" mean {UNIT}{statistics.mean(costs):.0f}" if costs else "")
     print("rounds/task", quantiles(rounds))
     heavy = sorted(all_tasks, key=lambda t: -sum(r["cost"] for r in t["recs"]))[:10]
     print(f"top 10 tasks hold {sum(sum(r['cost'] for r in t['recs']) for t in heavy) / max(1e-9, sum(costs)):.0%} of cost; "
@@ -443,7 +458,7 @@ def section_context(sessions: list[dict[str, Any]], out: dict[str, Any]) -> None
 
 def tokenizer():
     try:
-        import tiktoken  # type: ignore[import-not-found]
+        import tiktoken  # ty: ignore[unresolved-import]
 
         enc = tiktoken.get_encoding("o200k_base")
         return lambda text: len(enc.encode(text))
@@ -481,7 +496,6 @@ def section_sources(sessions: list[dict[str, Any]], out: dict[str, Any]) -> None
         if abs(len([m for m in msgs if m["role"] == "assistant"]) - len(sess["recs"])) > 5:
             skipped += 1  # transcript no longer matches the request log
             continue
-        items: list[tuple[str, float]] = []
         tool_of: dict[str, str] = {}
         live: list[tuple[str, float]] = []
         per_request: list[list[tuple[str, float]]] = []
@@ -499,7 +513,7 @@ def section_sources(sessions: list[dict[str, Any]], out: dict[str, Any]) -> None
                 if src is None:
                     continue
                 name, size = src
-                tokens = count((b.get("text") or b.get("thinking") or b.get("content") or "")) if size else 0
+                tokens = count(b.get("text") or b.get("thinking") or b.get("content") or "") if size else 0
                 if b.get("type") == "tool_use":
                     tokens = count(json.dumps(b.get("input", {})))
                 live.append((name, tokens))
