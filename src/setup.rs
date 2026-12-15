@@ -22,6 +22,7 @@ const LOG_ENV: &str = "MAKI_LOG";
 const LOG_ENV_SHARED: &str = "RUST_LOG";
 const DEFAULT_LOG_LEVEL: LevelFilter = LevelFilter::INFO;
 const WIRE_LOG_ENV: &str = "MAKI_LOG_API";
+const LEAN_PROMPT_ENV: &str = "MAKI_LEAN_PROMPT";
 
 const PROVIDER_PRIORITY: &[&str] = &[
     "anthropic",
@@ -309,6 +310,17 @@ fn init_wire_logging(config: &maki_config::Config) {
     let env_on = std::env::var(WIRE_LOG_ENV).is_ok_and(|v| matches!(v.as_str(), "1" | "true"));
     maki_config::LOG_API.store(
         config.log_api || env_on,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Prompt assembly happens in the agent crate, from Lua and from the
+/// `/system_prompt` editor, none of which hold the config. One relaxed atomic
+/// bridges that, set here from `agent.lean_prompt` or `MAKI_LEAN_PROMPT`.
+pub fn init_prompt_variant(config: &maki_config::Config) {
+    let env_on = std::env::var(LEAN_PROMPT_ENV).is_ok_and(|v| matches!(v.as_str(), "1" | "true"));
+    maki_config::LEAN_PROMPT.store(
+        config.agent.lean_prompt || env_on,
         std::sync::atomic::Ordering::Relaxed,
     );
 }

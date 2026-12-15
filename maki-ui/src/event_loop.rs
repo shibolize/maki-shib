@@ -1955,7 +1955,7 @@ impl<'t> EventLoop<'t> {
                 Ok(config_dir) => {
                     let path = config_dir.join(maki_agent::prompt::USER_SYSTEM_PROMPT_FILE);
                     if !path.exists()
-                        && let Err(e) = std::fs::write(&path, maki_agent::prompt::SYSTEM_PROMPT)
+                        && let Err(e) = std::fs::write(&path, maki_agent::prompt::system_template())
                     {
                         self.sessions[idx]
                             .app

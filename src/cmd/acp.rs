@@ -57,6 +57,7 @@ pub fn run(
     super::report_warnings(Vec::from_iter(warning));
 
     setup::init_logging(&config);
+    setup::init_prompt_variant(&config);
     setup::init_telemetry(&config.telemetry);
     setup::install_panic_log_hook();
     setup::warn_ignored_provider_fields();

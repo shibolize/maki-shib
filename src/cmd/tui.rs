@@ -366,6 +366,7 @@ pub fn run(mut cli: Cli) -> Result<()> {
     }
 
     setup::init_logging(&stack.config);
+    setup::init_prompt_variant(&stack.config);
     // A distinct, one-time-per-process marker: `maki.log` is one shared,
     // append-only file across every run, with no session id on most lines
     // (only headless mode's persistence errors carry one). Without this,
@@ -557,6 +558,7 @@ pub fn run(mut cli: Cli) -> Result<()> {
                 )?;
                 // Re-read <config_dir>/system.md so an edit made via
                 // `/system_prompt` takes effect without restarting maki.
+                setup::init_prompt_variant(&new_stack.config);
                 if let Err(e) = maki_agent::prompt::load_user_system_prompt() {
                     new_warnings.push(format!("could not read custom system prompt: {e}"));
                 }

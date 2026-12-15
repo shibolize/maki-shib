@@ -57,6 +57,11 @@ pub const DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 180;
 pub const MIN_COMPACT_AT_TOKENS: u32 = 32_000;
 /// `agent.compact_at_tokens` unset: only the model's window bounds the context.
 pub const UNSET_COMPACT_AT_TOKENS: u32 = u32::MAX;
+/// Whether prompts assemble the trimmed variant, mirrored from
+/// `agent.lean_prompt` by the binary so prompt assembly needs no config in
+/// reach. Same shape as [`LOG_API`].
+pub static LEAN_PROMPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Supervisor policy parts: what the supervisor reads of a worker.
 pub const SUPERVISOR_POLICY_TRANSCRIPT: &str = "transcript";
 pub const SUPERVISOR_POLICY_ACTIONS: &str = "actions";
@@ -799,6 +804,7 @@ pub struct AgentFileConfig {
     pub keep_cache_warm: Option<bool>,
     pub keep_cache_warm_interval_secs: Option<u64>,
     pub compact_at_tokens: Option<u32>,
+    pub lean_prompt: Option<bool>,
     pub rtk: Option<bool>,
     pub rstring: Option<bool>,
     pub supervisor: Option<bool>,
@@ -829,6 +835,7 @@ impl AgentFileConfig {
             keep_cache_warm,
             keep_cache_warm_interval_secs,
             compact_at_tokens,
+            lean_prompt,
             rtk,
             rstring,
             supervisor,
@@ -1558,6 +1565,13 @@ pub struct AgentConfig {
     pub compact_at_tokens: u32,
 
     #[config(
+        default = false,
+        env = "MAKI_LEAN_PROMPT",
+        desc = "Assemble the trimmed system prompt: the same tool routing and constraints without emphasis, duplication, or the instruction to conserve tokens"
+    )]
+    pub lean_prompt: bool,
+
+    #[config(
         default = true,
         desc = "Rewrite bash commands with [rtk](https://github.com/rtk-ai/rtk) when it is installed"
     )]
@@ -1655,6 +1669,7 @@ impl AgentConfig {
                 .keep_cache_warm_interval_secs
                 .unwrap_or(DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS),
             compact_at_tokens: file.compact_at_tokens.unwrap_or(UNSET_COMPACT_AT_TOKENS),
+            lean_prompt: file.lean_prompt.unwrap_or(false),
             supervisor: file.supervisor.unwrap_or(false),
             supervisor_model: file.supervisor_model,
             supervisor_batch_turns: file
@@ -3197,6 +3212,21 @@ mod tests {
             matches!(too_small, ConfigError::BelowMinimum { field: FIELD, .. }),
             "{too_small}"
         );
+    }
+
+    #[test]
+    fn lean_prompt_defaults_off_and_overrides() {
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert!(!config.lean_prompt);
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                lean_prompt: Some(true),
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(config.lean_prompt);
     }
 
     #[test]
