@@ -13,32 +13,43 @@ use crate::gen_folder_trust::POLICY_EXAMPLE;
 
 type ExtraColumn = (&'static str, fn(&ConfigField) -> String);
 
-fn write_table(out: &mut String, fields: &[ConfigField]) {
-    let extra: Option<ExtraColumn> = if fields.iter().any(|f| f.env.is_some()) {
-        Some(("Env", |f| {
-            f.env.map_or("-".to_string(), |e| {
-                e.split(", ")
-                    .map(|v| format!("`{v}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-        }))
-    } else if fields.iter().any(|f| f.min.is_some()) {
-        Some(("Min", |f| f.min.map_or("-".to_string(), |v| v.to_string())))
-    } else {
-        None
-    };
+fn env_cell(f: &ConfigField) -> String {
+    f.env.map_or("-".to_string(), |e| {
+        e.split(", ")
+            .map(|v| format!("`{v}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
 
-    let (header, rule) = extra.map_or((String::new(), ""), |(name, _)| {
-        (format!(" {name} |"), "-----|")
-    });
+fn min_cell(f: &ConfigField) -> String {
+    f.min.map_or("-".to_string(), |v| v.to_string())
+}
+
+fn write_table(out: &mut String, fields: &[ConfigField]) {
+    let mut columns: Vec<ExtraColumn> = Vec::new();
+    if fields.iter().any(|f| f.env.is_some()) {
+        columns.push(("Env", env_cell));
+    }
+    if fields.iter().any(|f| f.min.is_some()) {
+        columns.push(("Min", min_cell));
+    }
+
+    let header: String = columns
+        .iter()
+        .map(|(name, _)| format!(" {name} |"))
+        .collect();
+    let rule = "-----|".repeat(columns.len());
     writeln!(out, "| Field | Type | Default |{header} Description |").unwrap();
     writeln!(out, "|-------|------|---------|{rule}-------------|").unwrap();
     for f in fields {
-        let cell = extra.map_or(String::new(), |(_, cell)| format!(" {} |", cell(f)));
+        let cells: String = columns
+            .iter()
+            .map(|(_, cell)| format!(" {} |", cell(f)))
+            .collect();
         writeln!(
             out,
-            "| `{name}` | {ty} | `{default}` |{cell} {desc} |",
+            "| `{name}` | {ty} | `{default}` |{cells} {desc} |",
             name = f.name,
             ty = escape_pipes(f.ty),
             default = f.default.format_default(),
