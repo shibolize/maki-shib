@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use arc_swap::ArcSwapOption;
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
@@ -15,6 +16,25 @@ pub trait ValidNames: IntoEnumIterator + std::fmt::Display {
 }
 
 pub const SYSTEM_PROMPT: &str = include_str!("prompts/system.md");
+
+/// The trimmed system prompt `agent.lean_prompt` selects: the routing and
+/// constraints of [`SYSTEM_PROMPT`] without emphasis, repetition, or rules
+/// capable models keep by default. It carries the same slot markers, which
+/// `system_templates_share_slot_markers` pins.
+const SYSTEM_PROMPT_LEAN: &str = include_str!("prompts/system_lean.md");
+
+fn lean_prompt() -> bool {
+    maki_config::LEAN_PROMPT.load(Ordering::Relaxed)
+}
+
+/// The system template in use, before slots are filled.
+pub fn system_template() -> &'static str {
+    if lean_prompt() {
+        SYSTEM_PROMPT_LEAN
+    } else {
+        SYSTEM_PROMPT
+    }
+}
 
 /// File under the config dir that `/system_prompt` opens for editing.
 pub const USER_SYSTEM_PROMPT_FILE: &str = "system.md";
@@ -154,11 +174,25 @@ pub const DEFAULT_IDENTITY: &str = r#"You are Maki, an interactive CLI coding ag
 
 You must **never** generate or guess URLs unless they are for helping the user with programming."#;
 
+/// [`DEFAULT_IDENTITY`] as plain statements. The harness budgets the
+/// context; a model told to save tokens tends to abandon ambitious work.
+const LEAN_IDENTITY: &str = r#"You are Maki, an interactive CLI coding agent. Use the tools available to assist the user with software engineering tasks.
+
+Generate or guess URLs only to help with a programming task."#;
+
 pub const DEFAULT_TONE: &str = r#"- Be concise. Your output is displayed on a CLI rendered in monospace. Use GitHub-flavored markdown.
 - Only use emojis if explicitly requested.
 - Do not add comments to code unless asked.
 - Output text to communicate with the user; all text you output outside of tool use is displayed to the user. Only use tools to complete tasks. **never** use bash echo or other command-line tools to communicate thoughts, explanations, diagrams, or instructions to the user. Output all communication directly in your response text instead.
 - **never** create files unless absolutely necessary. **always** prefer editing existing files. Use /tmp/maki/" if necessary"#;
+
+/// [`DEFAULT_TONE`] as descriptions of what the CLI shows the user, without
+/// the commands and emphasis.
+const LEAN_TONE: &str = r#"- Be concise. Your output is displayed on a CLI rendered in monospace. Use GitHub-flavored markdown.
+- Only use emojis if explicitly requested.
+- Do not add comments to code unless asked.
+- Text outside tool calls is shown to the user; text inside them, such as the output of an echoed command, is not.
+- Prefer editing existing files to creating new ones. Scratch files go in /tmp/maki/"#;
 
 const INSTRUCTIONS_MARKER: &str = "{{instructions}}";
 
@@ -217,8 +251,16 @@ impl Slot {
     /// text around the marker).
     pub fn default_content(self) -> Option<&'static str> {
         match self {
-            Slot::Identity => Some(DEFAULT_IDENTITY),
-            Slot::Tone => Some(DEFAULT_TONE),
+            Slot::Identity => Some(if lean_prompt() {
+                LEAN_IDENTITY
+            } else {
+                DEFAULT_IDENTITY
+            }),
+            Slot::Tone => Some(if lean_prompt() {
+                LEAN_TONE
+            } else {
+                DEFAULT_TONE
+            }),
             _ => None,
         }
     }
@@ -277,7 +319,7 @@ impl PromptId {
         match self {
             PromptId::System => match USER_SYSTEM_PROMPT.load_full() {
                 Some(user) => Cow::Owned(user.as_str().to_owned()),
-                None => Cow::Borrowed(SYSTEM_PROMPT),
+                None => Cow::Borrowed(system_template()),
             },
             PromptId::Research => Cow::Borrowed(RESEARCH_PROMPT),
             PromptId::General => Cow::Borrowed(GENERAL_PROMPT),
@@ -380,6 +422,18 @@ mod tests {
     fn at(out: &str, needle: &str) -> usize {
         out.find(needle)
             .unwrap_or_else(|| panic!("missing: {needle}"))
+    }
+
+    #[test]
+    fn system_templates_share_slot_markers() {
+        for slot in Slot::iter() {
+            assert_eq!(
+                SYSTEM_PROMPT.contains(slot.marker()),
+                SYSTEM_PROMPT_LEAN.contains(slot.marker()),
+                "{} is offered by only one of the system prompts",
+                slot
+            );
+        }
     }
 
     #[test]

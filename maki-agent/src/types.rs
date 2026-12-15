@@ -697,6 +697,8 @@ pub enum AgentEvent {
         /// 1-based ping count for the current idle stretch; a completed run
         /// restarts the count.
         ping: u32,
+        /// Pings allowed for this idle stretch.
+        budget: u32,
     },
     Done {
         usage: TokenUsage,

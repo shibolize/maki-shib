@@ -163,6 +163,10 @@ pub struct Agent<'h> {
     tool_output_lines: ToolOutputLines,
     reauth_attempts: u32,
     overflow_recoveries: u32,
+    /// `num_turns` when this run last compacted. Still equal to `num_turns`
+    /// until a turn has answered, and in that window another automatic
+    /// compaction could only summarize the last summary.
+    compacted_at_turn: Option<u32>,
     permissions: Arc<PermissionManager>,
     opts: RequestOptions,
     session_id: Option<SessionRef>,
@@ -211,6 +215,7 @@ impl<'h> Agent<'h> {
             mcp: None,
             reauth_attempts: 0,
             overflow_recoveries: 0,
+            compacted_at_turn: None,
             opts: RequestOptions::default(),
             session_id: params.session_id,
             task_id: params.task_id,
@@ -1065,7 +1070,10 @@ impl<'h> Agent<'h> {
 
     async fn try_auto_compact(&mut self) -> Result<(), AgentError> {
         let context_size = self.gauge.size();
-        if !self.auto_compact || !compaction::is_overflow(context_size, &self.model, &self.config) {
+        if self.compacted_at_turn == Some(self.num_turns)
+            || !self.auto_compact
+            || !compaction::is_overflow(context_size, &self.model, &self.config)
+        {
             return Ok(());
         }
         info!(context_size, "auto-compacting");
@@ -1147,6 +1155,8 @@ impl<'h> Agent<'h> {
             None,
         )
         .await?;
+        self.compacted_at_turn = Some(self.num_turns);
+        self.turn_state.rebase_after_compaction();
         // The summariser can be a different model, so price this with
         // `compact_model` and not `self.model`. `list_cost` gates `fast`
         // against whichever one it gets, and is the un-subsidised price the

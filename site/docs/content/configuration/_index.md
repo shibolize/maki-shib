@@ -123,29 +123,32 @@ How many lines of output to show per tool in the UI. All values are `usize` with
 
 ### `agent`
 
-| Field | Type | Default | Min | Description |
-|-------|------|---------|-----|-------------|
-| `max_output_bytes` | usize | `51200` | 1024 | Max tool output size (bytes) |
-| `max_output_lines` | usize | `2000` | 10 | Max tool output lines |
-| `max_continuation_turns` | u32 | `3` | 1 | Max automatic continuation turns |
-| `max_turn_output` | u32 | `32768` | 1024 | Output tokens one turn asks for, raised where an effort level needs the room and capped by the model's own limit |
-| `compaction_buffer` | u32 \| string | `20%` | - | Context reserved for compaction: token count or percent of the context window (e.g. "20%") |
-| `max_output_tokens` | u32 | `40000` | 1 | Max LLM response length (tokens) |
-| `compaction_instructions` | String | `none` | - | Extra instructions appended to the compaction summary prompt |
-| `post_compaction_instructions` | String | `none` | - | Extra instructions the agent receives after any compaction (e.g. re-read plan.md) |
-| `stale_read_check` | bool | `true` | - | Require re-reading a file that changed on disk before editing it |
-| `task_max_concurrent` | usize | `8` | 1 | Max concurrently running subagents (subtask tool) |
-| `keep_cache_warm` | bool | `true` | - | While a session is idle, replay the conversation in a tiny side request every 30 seconds so the provider's prompt cache outlives its TTL |
-| `rtk` | bool | `true` | - | Rewrite bash commands with [rtk](https://github.com/rtk-ai/rtk) when it is installed |
-| `rstring` | bool | `true` | - | Compress large bash tool output and long user input with rstring before it enters the context, only when that cuts at least 256 bytes and a fifth of the text: lines differing only in volatile values (clock timestamps, uuids, epoch values, temp paths) collapse to `[xN]`, uniform JSONL renders as one header + TSV rows, random-looking runs of 160+ chars (base64/hex bodies, not paths or identifiers) become `[masked n=<len>]`; code-looking lines (indented, or ending `;`/`{`/`}`) pass through verbatim, never merged or masked |
-| `supervisor` | bool | `false` | - | Have a stronger model review the transcript of agents running on a weaker one in the background, injecting a rare corrective note or stopping the run |
-| `supervisor_model` | String | `none` | - | Supervisor model spec (e.g. `anthropic/claude-opus-4-6`); defaults to the strong tier, preferring the worker's provider |
-| `supervisor_batch_turns` | u32 | `6` | 1 | Worker turns per supervisor review |
-| `supervisor_batch_tokens` | u32 | `8000` | 500 | New transcript tokens that trigger a supervisor review before `supervisor_batch_turns` is reached |
-| `supervisor_max_notes` | u32 | `3` | - | Corrective notes the supervisor may give per run; past it only a stop gets through |
-| `supervisor_exit_wait_secs` | u64 | `30` | - | Seconds an ending run waits for the supervisor's last review; 0 never waits, and a late answer reaches the next run |
-| `supervisor_policy` | string[] | `["actions", "report"]` | - | What the supervisor reads: `transcript` (compact transcript batches), `actions` (every action carries a one-line `why`), `report` (closing claim, actions, diff and checks at the end of a run) |
-| `supervisor_checks` | string[] | `[]` | - | Shell commands the harness runs at the end of a supervised run; their exit codes and output tails go into the report |
+| Field | Type | Default | Env | Min | Description |
+|-------|------|---------|-----|-----|-------------|
+| `max_output_bytes` | usize | `51200` | - | 1024 | Max tool output size (bytes) |
+| `max_output_lines` | usize | `2000` | - | 10 | Max tool output lines |
+| `max_continuation_turns` | u32 | `3` | - | 1 | Max automatic continuation turns |
+| `max_turn_output` | u32 | `32768` | - | 1024 | Output tokens one turn asks for, raised where an effort level needs the room and capped by the model's own limit |
+| `compaction_buffer` | u32 \| string | `20%` | - | - | Context reserved for compaction: token count or percent of the context window (e.g. "20%") |
+| `max_output_tokens` | u32 | `40000` | - | 1 | Max LLM response length (tokens) |
+| `compaction_instructions` | String | `none` | - | - | Extra instructions appended to the compaction summary prompt |
+| `post_compaction_instructions` | String | `none` | - | - | Extra instructions the agent receives after any compaction (e.g. re-read plan.md) |
+| `stale_read_check` | bool | `true` | - | - | Require re-reading a file that changed on disk before editing it |
+| `task_max_concurrent` | usize | `8` | - | 1 | Max concurrently running subagents (subtask tool) |
+| `keep_cache_warm` | bool | `true` | - | - | While a session is idle, replay the conversation in a side request every `keep_cache_warm_interval_secs` so the provider's prompt cache outlives its TTL |
+| `keep_cache_warm_interval_secs` | u64 | `180` | - | 30 | Seconds between keep-warm pings. Each ping re-reads the whole conversation at the cached-input price, so a short interval can cost more than the re-read it prevents |
+| `compact_at_tokens` | u32 | `unset` | - | 32000 | Compact once the context passes this many tokens, instead of only when it nears the model's window. A smaller context is re-sent cheaper on every turn, at the risk of details falling out of a summary |
+| `lean_prompt` | bool | `false` | `MAKI_LEAN_PROMPT` | - | Assemble the trimmed system prompt: the same tool routing and constraints without emphasis, duplication, or the instruction to conserve tokens |
+| `rtk` | bool | `true` | - | - | Rewrite bash commands with [rtk](https://github.com/rtk-ai/rtk) when it is installed |
+| `rstring` | bool | `true` | - | - | Compress large bash tool output and long user input with rstring before it enters the context, only when that cuts at least 256 bytes and a fifth of the text: lines differing only in volatile values (clock timestamps, uuids, epoch values, temp paths) collapse to `[xN]`, uniform JSONL renders as one header + TSV rows, random-looking runs of 160+ chars (base64/hex bodies, not paths or identifiers) become `[masked n=<len>]`; code-looking lines (indented, or ending `;`/`{`/`}`) pass through verbatim, never merged or masked |
+| `supervisor` | bool | `false` | - | - | Have a stronger model review the transcript of agents running on a weaker one in the background, injecting a rare corrective note or stopping the run |
+| `supervisor_model` | String | `none` | - | - | Supervisor model spec (e.g. `anthropic/claude-opus-4-6`); defaults to the strong tier, preferring the worker's provider |
+| `supervisor_batch_turns` | u32 | `6` | - | 1 | Worker turns per supervisor review |
+| `supervisor_batch_tokens` | u32 | `8000` | - | 500 | New transcript tokens that trigger a supervisor review before `supervisor_batch_turns` is reached |
+| `supervisor_max_notes` | u32 | `3` | - | - | Corrective notes the supervisor may give per run; past it only a stop gets through |
+| `supervisor_exit_wait_secs` | u64 | `30` | - | - | Seconds an ending run waits for the supervisor's last review; 0 never waits, and a late answer reaches the next run |
+| `supervisor_policy` | string[] | `["actions", "report"]` | - | - | What the supervisor reads: `transcript` (compact transcript batches), `actions` (every action carries a one-line `why`), `report` (closing claim, actions, diff and checks at the end of a run) |
+| `supervisor_checks` | string[] | `[]` | - | - | Shell commands the harness runs at the end of a supervised run; their exit codes and output tails go into the report |
 
 ### `provider`
 

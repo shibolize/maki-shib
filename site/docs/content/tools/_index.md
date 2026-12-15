@@ -34,12 +34,12 @@ List one directory: names sorted alphabetically, directories first with a traili
 
 ### `read` {#read}
 
-Read a file range with 1-based line numbers: path, offset (first line), and limit (line count; 0 reads to EOF, capped at 2000 lines by default). Absolute, relative, and ~/ paths are accepted; draft:<path> reads a draft you fenced earlier. Follow truncation hints to continue.
+Read a file range with 1-based line numbers: path, offset (first line, default 1), and limit (line count; 0 reads to EOF, capped at 2000 lines by default). Absolute, relative, and ~/ paths are accepted; draft:<path> reads a draft you fenced earlier. Follow truncation hints to continue.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `limit` | integer | yes | Max number of lines to read. Use 0 to read until end of file (capped at 2000 lines). |
-| `offset` | integer | yes | Line number to start from (1-indexed). Use 1 for the first line. |
+| `offset` | integer | no | Line number to start from (1-indexed); defaults to 1. |
 | `path` | string | yes | File path: absolute, relative, or ~/ |
 
 ### `write` {#write}

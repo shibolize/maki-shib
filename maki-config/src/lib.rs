@@ -49,6 +49,19 @@ pub const DEFAULT_SUPERVISOR_BATCH_TURNS: u32 = 6;
 pub const DEFAULT_SUPERVISOR_BATCH_TOKENS: u32 = 8_000;
 pub const DEFAULT_SUPERVISOR_MAX_NOTES: u32 = 3;
 pub const DEFAULT_SUPERVISOR_EXIT_WAIT_SECS: u64 = 30;
+/// Under the five-minute TTL of the providers that document one, with room
+/// for a slow response; each ping re-reads the whole conversation.
+pub const DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 180;
+/// A ceiling below this cannot hold the static prefix, a summary and the
+/// next turns, so it would compact on every turn.
+pub const MIN_COMPACT_AT_TOKENS: u32 = 32_000;
+/// `agent.compact_at_tokens` unset: only the model's window bounds the context.
+pub const UNSET_COMPACT_AT_TOKENS: u32 = u32::MAX;
+/// Whether prompts assemble the trimmed variant, mirrored from
+/// `agent.lean_prompt` by the binary so prompt assembly needs no config in
+/// reach. Same shape as [`LOG_API`].
+pub static LEAN_PROMPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Supervisor policy parts: what the supervisor reads of a worker.
 pub const SUPERVISOR_POLICY_TRANSCRIPT: &str = "transcript";
 pub const SUPERVISOR_POLICY_ACTIONS: &str = "actions";
@@ -90,6 +103,7 @@ pub const MIN_TASK_MAX_CONCURRENT: usize = 1;
 pub const MIN_MAX_OUTPUT_TOKENS: u32 = 1;
 pub const MIN_MAX_TURN_OUTPUT: u32 = 1_024;
 pub const MIN_SUPERVISOR_BATCH_TURNS: u32 = 1;
+pub const MIN_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 30;
 pub const MIN_SUPERVISOR_BATCH_TOKENS: u32 = 500;
 const MAX_COMPACTION_PERCENT: u8 = 99;
 const COMPACTION_BUFFER_EXPECTED: &str =
@@ -788,6 +802,9 @@ pub struct AgentFileConfig {
     pub post_compaction_instructions: Option<String>,
     pub stale_read_check: Option<bool>,
     pub keep_cache_warm: Option<bool>,
+    pub keep_cache_warm_interval_secs: Option<u64>,
+    pub compact_at_tokens: Option<u32>,
+    pub lean_prompt: Option<bool>,
     pub rtk: Option<bool>,
     pub rstring: Option<bool>,
     pub supervisor: Option<bool>,
@@ -816,6 +833,9 @@ impl AgentFileConfig {
             post_compaction_instructions,
             stale_read_check,
             keep_cache_warm,
+            keep_cache_warm_interval_secs,
+            compact_at_tokens,
+            lean_prompt,
             rtk,
             rstring,
             supervisor,
@@ -1534,9 +1554,22 @@ pub struct AgentConfig {
 
     #[config(
         default = true,
-        desc = "While a session is idle, replay the conversation in a tiny side request every 30 seconds so the provider's prompt cache outlives its TTL"
+        desc = "While a session is idle, replay the conversation in a side request every `keep_cache_warm_interval_secs` so the provider's prompt cache outlives its TTL"
     )]
     pub keep_cache_warm: bool,
+
+    #[config(default = DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS, min = MIN_KEEP_CACHE_WARM_INTERVAL_SECS, desc = "Seconds between keep-warm pings. Each ping re-reads the whole conversation at the cached-input price, so a short interval can cost more than the re-read it prevents")]
+    pub keep_cache_warm_interval_secs: u64,
+
+    #[config(default = UNSET_COMPACT_AT_TOKENS, default_doc = "unset", min = MIN_COMPACT_AT_TOKENS, desc = "Compact once the context passes this many tokens, instead of only when it nears the model's window. A smaller context is re-sent cheaper on every turn, at the risk of details falling out of a summary")]
+    pub compact_at_tokens: u32,
+
+    #[config(
+        default = false,
+        env = "MAKI_LEAN_PROMPT",
+        desc = "Assemble the trimmed system prompt: the same tool routing and constraints without emphasis, duplication, or the instruction to conserve tokens"
+    )]
+    pub lean_prompt: bool,
 
     #[config(
         default = true,
@@ -1632,6 +1665,11 @@ impl AgentConfig {
             post_compaction_instructions: file.post_compaction_instructions,
             stale_read_check: file.stale_read_check.unwrap_or(true),
             keep_cache_warm: file.keep_cache_warm.unwrap_or(true),
+            keep_cache_warm_interval_secs: file
+                .keep_cache_warm_interval_secs
+                .unwrap_or(DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS),
+            compact_at_tokens: file.compact_at_tokens.unwrap_or(UNSET_COMPACT_AT_TOKENS),
+            lean_prompt: file.lean_prompt.unwrap_or(false),
             supervisor: file.supervisor.unwrap_or(false),
             supervisor_model: file.supervisor_model,
             supervisor_batch_turns: file
@@ -3111,6 +3149,84 @@ mod tests {
             false,
         );
         assert!(!config.keep_cache_warm);
+    }
+
+    #[test]
+    fn keep_warm_interval_defaults_to_three_minutes_and_overrides() {
+        const FIELD: &str = "keep_cache_warm_interval_secs";
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert_eq!(
+            config.keep_cache_warm_interval_secs,
+            DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS
+        );
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                keep_cache_warm_interval_secs: Some(30),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(config.keep_cache_warm_interval_secs, 30);
+
+        let too_short = AgentConfig::from_file(
+            AgentFileConfig {
+                keep_cache_warm_interval_secs: Some(MIN_KEEP_CACHE_WARM_INTERVAL_SECS - 1),
+                ..Default::default()
+            },
+            false,
+        )
+        .validate()
+        .unwrap_err();
+        assert!(
+            matches!(too_short, ConfigError::BelowMinimum { field: FIELD, .. }),
+            "{too_short}"
+        );
+    }
+
+    #[test]
+    fn context_ceiling_defaults_to_unset_and_overrides() {
+        const FIELD: &str = "compact_at_tokens";
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert_eq!(config.compact_at_tokens, UNSET_COMPACT_AT_TOKENS);
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                compact_at_tokens: Some(150_000),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(config.compact_at_tokens, 150_000);
+
+        let too_small = AgentConfig::from_file(
+            AgentFileConfig {
+                compact_at_tokens: Some(MIN_COMPACT_AT_TOKENS - 1),
+                ..Default::default()
+            },
+            false,
+        )
+        .validate()
+        .unwrap_err();
+        assert!(
+            matches!(too_small, ConfigError::BelowMinimum { field: FIELD, .. }),
+            "{too_small}"
+        );
+    }
+
+    #[test]
+    fn lean_prompt_defaults_off_and_overrides() {
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert!(!config.lean_prompt);
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                lean_prompt: Some(true),
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(config.lean_prompt);
     }
 
     #[test]

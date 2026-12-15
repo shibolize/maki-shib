@@ -581,7 +581,15 @@ pub(super) fn usable(model: &Model, config: &AgentConfig) -> u32 {
 }
 
 pub(super) fn is_overflow(context_tokens: u32, model: &Model, config: &AgentConfig) -> bool {
-    context_tokens >= usable(model, config)
+    context_tokens >= compaction_threshold(model, config)
+}
+
+/// Where a compaction fires: the window less its reserve, or lower where
+/// `agent.compact_at_tokens` asks for one. Cost is quadratic in the context
+/// carried, since every turn re-sends all of it, so a ceiling trades detail
+/// for cheaper turns.
+fn compaction_threshold(model: &Model, config: &AgentConfig) -> u32 {
+    usable(model, config).min(config.compact_at_tokens)
 }
 
 fn strip_images(messages: &mut [Message]) {
@@ -1484,6 +1492,24 @@ mod tests {
         let model = small_context_model(64_000);
         let config = AgentConfig {
             compaction_buffer: buffer,
+            ..AgentConfig::default()
+        };
+        assert_eq!(is_overflow(input, &model, &config), expected);
+    }
+
+    #[test_case(40_000, 39_999, false ; "below_the_ceiling")]
+    #[test_case(40_000, 40_000, true ; "at_the_ceiling")]
+    #[test_case(900_000, 51_200, true ; "a_ceiling_above_the_window_changes_nothing")]
+    #[test_case(
+        maki_config::UNSET_COMPACT_AT_TOKENS,
+        51_199,
+        false;
+        "unset_leaves_the_window_in_charge"
+    )]
+    fn overflow_with_a_context_ceiling(ceiling: u32, input: u32, expected: bool) {
+        let model = small_context_model(64_000);
+        let config = AgentConfig {
+            compact_at_tokens: ceiling,
             ..AgentConfig::default()
         };
         assert_eq!(is_overflow(input, &model, &config), expected);

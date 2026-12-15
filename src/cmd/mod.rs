@@ -187,6 +187,7 @@ fn cli_stack(
         },
     )?;
     setup::init_logging(&config);
+    setup::init_prompt_variant(&config);
     setup::init_telemetry(&config.telemetry);
     setup::install_panic_log_hook();
     report_warnings(warnings);

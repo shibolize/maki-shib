@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use futures_lite::future;
@@ -218,7 +218,7 @@ impl AgentLoop {
                     if next_warm.is_none() && !warm_stop {
                         warn!(
                             pings = warm_pings,
-                            max = keepwarm::WARM_MAX_PINGS,
+                            max = self.warm_budget(),
                             "cache keep-alive budget spent; standing down until the next run"
                         );
                     }
@@ -254,12 +254,23 @@ impl AgentLoop {
         }
     }
 
-    /// Arms the next ping `WARM_INTERVAL` out while keep-warm is on, the
-    /// `WARM_MAX_PINGS` budget for this idle stretch lasts, and nothing
-    /// stood the stretch down.
+    /// Arms the next ping one `keep_cache_warm_interval_secs` out while
+    /// keep-warm is on, the stretch's ping budget lasts, and nothing stood the
+    /// stretch down.
     fn warm_deadline(&self, pings: u32, stop: bool) -> Option<Instant> {
-        keepwarm::warm_scheduled(self.config.keep_cache_warm, pings, stop)
-            .then(|| Instant::now() + keepwarm::WARM_INTERVAL)
+        keepwarm::warm_scheduled(self.config.keep_cache_warm, pings, self.warm_budget(), stop)
+            .then(|| Instant::now() + self.warm_interval())
+    }
+
+    fn warm_interval(&self) -> Duration {
+        Duration::from_secs(self.config.keep_cache_warm_interval_secs)
+    }
+
+    /// Priced with the model's list prices. A subscription reads as free, so
+    /// its budget falls back to keeping the stretch warm for a fixed while.
+    fn warm_budget(&self) -> u32 {
+        let pricing = &self.model_slot.load().model.pricing;
+        keepwarm::warm_budget(pricing.input, pricing.cache_read, self.warm_interval())
     }
 
     /// Replays the current conversation as a tiny side request so the
@@ -323,6 +334,7 @@ impl AgentLoop {
                     AgentEvent::CacheKeptWarm {
                         cache_read: response.usage.cache_read,
                         ping,
+                        budget: self.warm_budget(),
                     },
                 );
                 if response.usage.cache_read == 0 {
