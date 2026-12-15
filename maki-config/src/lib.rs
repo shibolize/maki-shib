@@ -52,6 +52,11 @@ pub const DEFAULT_SUPERVISOR_EXIT_WAIT_SECS: u64 = 30;
 /// Under the five-minute TTL of the providers that document one, with room
 /// for a slow response; each ping re-reads the whole conversation.
 pub const DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS: u64 = 180;
+/// A ceiling below this cannot hold the static prefix, a summary and the
+/// next turns, so it would compact on every turn.
+pub const MIN_COMPACT_AT_TOKENS: u32 = 32_000;
+/// `agent.compact_at_tokens` unset: only the model's window bounds the context.
+pub const UNSET_COMPACT_AT_TOKENS: u32 = u32::MAX;
 /// Supervisor policy parts: what the supervisor reads of a worker.
 pub const SUPERVISOR_POLICY_TRANSCRIPT: &str = "transcript";
 pub const SUPERVISOR_POLICY_ACTIONS: &str = "actions";
@@ -793,6 +798,7 @@ pub struct AgentFileConfig {
     pub stale_read_check: Option<bool>,
     pub keep_cache_warm: Option<bool>,
     pub keep_cache_warm_interval_secs: Option<u64>,
+    pub compact_at_tokens: Option<u32>,
     pub rtk: Option<bool>,
     pub rstring: Option<bool>,
     pub supervisor: Option<bool>,
@@ -822,6 +828,7 @@ impl AgentFileConfig {
             stale_read_check,
             keep_cache_warm,
             keep_cache_warm_interval_secs,
+            compact_at_tokens,
             rtk,
             rstring,
             supervisor,
@@ -1547,6 +1554,9 @@ pub struct AgentConfig {
     #[config(default = DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS, min = MIN_KEEP_CACHE_WARM_INTERVAL_SECS, desc = "Seconds between keep-warm pings. Each ping re-reads the whole conversation at the cached-input price, so a short interval can cost more than the re-read it prevents")]
     pub keep_cache_warm_interval_secs: u64,
 
+    #[config(default = UNSET_COMPACT_AT_TOKENS, default_doc = "unset", min = MIN_COMPACT_AT_TOKENS, desc = "Compact once the context passes this many tokens, instead of only when it nears the model's window. A smaller context is re-sent cheaper on every turn, at the risk of details falling out of a summary")]
+    pub compact_at_tokens: u32,
+
     #[config(
         default = true,
         desc = "Rewrite bash commands with [rtk](https://github.com/rtk-ai/rtk) when it is installed"
@@ -1644,6 +1654,7 @@ impl AgentConfig {
             keep_cache_warm_interval_secs: file
                 .keep_cache_warm_interval_secs
                 .unwrap_or(DEFAULT_KEEP_CACHE_WARM_INTERVAL_SECS),
+            compact_at_tokens: file.compact_at_tokens.unwrap_or(UNSET_COMPACT_AT_TOKENS),
             supervisor: file.supervisor.unwrap_or(false),
             supervisor_model: file.supervisor_model,
             supervisor_batch_turns: file
@@ -3155,6 +3166,36 @@ mod tests {
         assert!(
             matches!(too_short, ConfigError::BelowMinimum { field: FIELD, .. }),
             "{too_short}"
+        );
+    }
+
+    #[test]
+    fn context_ceiling_defaults_to_unset_and_overrides() {
+        const FIELD: &str = "compact_at_tokens";
+        let config = AgentConfig::from_file(AgentFileConfig::default(), false);
+        assert_eq!(config.compact_at_tokens, UNSET_COMPACT_AT_TOKENS);
+
+        let config = AgentConfig::from_file(
+            AgentFileConfig {
+                compact_at_tokens: Some(150_000),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(config.compact_at_tokens, 150_000);
+
+        let too_small = AgentConfig::from_file(
+            AgentFileConfig {
+                compact_at_tokens: Some(MIN_COMPACT_AT_TOKENS - 1),
+                ..Default::default()
+            },
+            false,
+        )
+        .validate()
+        .unwrap_err();
+        assert!(
+            matches!(too_small, ConfigError::BelowMinimum { field: FIELD, .. }),
+            "{too_small}"
         );
     }
 
