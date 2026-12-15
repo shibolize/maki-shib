@@ -1147,6 +1147,7 @@ impl<'h> Agent<'h> {
             None,
         )
         .await?;
+        self.turn_state.rebase_after_compaction();
         // The summariser can be a different model, so price this with
         // `compact_model` and not `self.model`. `list_cost` gates `fast`
         // against whichever one it gets, and is the un-subsidised price the

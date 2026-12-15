@@ -206,6 +206,17 @@ impl TurnState {
     pub fn record_tool_calls(&mut self, turn: usize, calls: Vec<ToolCallRecord>) {
         self.ensure_turn(turn).tool_calls.extend(calls);
     }
+
+    /// A compaction replaced the transcript, so the sizes recorded for every
+    /// turn so far describe history that is no longer sent. The next request
+    /// opens a new prefix: its whole prompt is new, and its cache read has no
+    /// baseline to deviate from.
+    pub fn rebase_after_compaction(&mut self) {
+        for turn in &mut self.turns {
+            turn.input_estimate = 0;
+            turn.input_exact = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -311,5 +322,22 @@ mod tests {
         let turn = &state.turns[0];
         assert_eq!(turn.tool_error_count(), 1);
         assert_eq!(turn.tool_duration(), Duration::from_millis(150));
+    }
+
+    #[test]
+    fn rebase_after_compaction_clears_the_cached_prefix_baseline() {
+        const SUMMARIZED_PROMPT: u32 = 50_000;
+        let mut state = TurnState::new();
+        state.record_estimate(1, SUMMARIZED_PROMPT);
+        state.record_exact(1, SUMMARIZED_PROMPT);
+
+        state.rebase_after_compaction();
+
+        assert_eq!(state.sum_exact_before(2), 0);
+        assert_eq!(state.sum_estimate_before(2), 0);
+        assert!(
+            !state.record_cache_check(2, state.sum_exact_before(2), 0),
+            "the first request after a compaction opens a new prefix, it is not a miss"
+        );
     }
 }
